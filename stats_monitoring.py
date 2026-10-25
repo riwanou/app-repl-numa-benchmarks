@@ -823,7 +823,7 @@ def _rocksdb_prepare(df: pd.DataFrame) -> pd.DataFrame:
 
 # llama-bench reports no run window, and its `test_time` is stamped before the
 # model load. Anchoring on the *next* test_time keeps that load out of it.
-LLAMA_REPS = 20  # the -r bench_llama.py passes
+LLAMA_REPS = 10  # the -r bench_llama.py passes
 
 
 def _llama_window(df: pd.DataFrame) -> pd.DataFrame:
@@ -897,7 +897,8 @@ BENCHES = {
         drop_first_run=True,
     ),
     "rocksdb": Bench(
-        labels=["rocksdb", "rocksdb-repl"],
+        # -rerun: the repl rounds run again on their own
+        labels=["rocksdb", "rocksdb-repl", "rocksdb-repl-rerun"],
         keep_file=lambda name: name == "results.csv",
         # results.csv is one row per run, summarize like the ann files
         group_by=["test", "tag"],
@@ -913,6 +914,8 @@ BENCHES = {
         labels=[
             "fio",
             "fio-repl",
+            "fio-written-default",
+            "fio-written",
             "fio-pgt-spare",
             "fio-pgt-mitosis",
             "fio-pgt-hydra",
@@ -1096,41 +1099,41 @@ class Comparison:
     rows: dict[str, dict]
 
 
-# the same seven policies at every ratio, so one parameterized row set serves
+# the five fio bars; no label in the selector: interleaved runs under fio-repl
+# in the sweep and under fio-written-default in the written one
 FIO_VARIANTS = [
-    ("firsttouch", "fio", "default"),
-    ("balancing", "fio", "numabalancing"),
-    ("interleaved", "fio", "interleaved"),
-    ("repl-no-unreplication", "fio-repl", "repl"),
-    ("repl-main-bound", "fio-repl", "unrepl-bound"),
-    ("repl-main-firsttouch", "fio-repl", "unrepl-firsttouch"),
-    ("repl-main-interleaved", "fio-repl", "unrepl-interleaved"),
+    ("balancing", "numabalancing"),
+    ("interleaved", "interleaved"),
+    ("repl-no-unreplication", "repl"),
+    ("repl-unreplication", "unrepl"),
+    ("repl-policy", "policy"),
 ]
 
 
-def fio_comparison(readratio: int) -> Comparison:
-    """The seven policies side by side at one point of the read/write sweep."""
+def fio_comparison(
+    readratio: int, benchmark: str = "readwrite_random"
+) -> Comparison:
+    """The five policies side by side at one point of a sweep."""
     return Comparison(
         bench="fio",
         rows={
             name: {
-                "label": label,
                 "dataset": "details",
-                "benchmark": "readwrite_random",
+                "benchmark": benchmark,
                 "readratio": readratio,
                 "writeratio": 100 - readratio,
                 "tag": tag,
             }
-            for name, label, tag in FIO_VARIANTS
+            for name, tag in FIO_VARIANTS
         },
     )
 
 
-# each kernel with its own first touch baseline; repl-pt is SPARe only
+# each kernel with its own interleaved baseline; repl-pt is SPARe only
 PGT_TAGS = {
-    "spare": ("firsttouch", "repl-pt", "repl"),
-    "mitosis": ("firsttouch", "repl"),
-    "hydra": ("firsttouch", "repl"),
+    "spare": ("interleave", "repl-pt", "repl"),
+    "mitosis": ("interleave", "repl"),
+    "hydra": ("interleave", "repl"),
 }
 
 
@@ -1165,6 +1168,8 @@ LLAMA_VARIANTS = [
     ("baseline-warmup", "llama"),
     ("distribute", "llama"),
     ("distribute-warmup", "llama"),
+    ("distribute-balancing", "llama"),
+    ("distribute-balancing-warmup", "llama"),
     ("interleaved-distribute", "llama"),
     ("interleaved-distribute-warmup", "llama"),
     ("repl-distribute", "llama-repl"),
@@ -1385,25 +1390,29 @@ COMPARISONS = {
         },
     ),
     # the pure read point: nothing unreplicates, the ceiling replication reaches
-    "fio-read100-firsttouch-vs-balancing-vs-interleaved-vs-repl": fio_comparison(
-        100
+    "fio-read100-balancing-vs-interleaved-vs-repl-vs-unrepl-vs-policy": (
+        fio_comparison(100)
     ),
     # the three page table replicating kernels, every run set side by side
     "fio-pgtable-1G-spare-vs-mitosis-vs-hydra": pgtable_kernels_comparison(
         "1G"
     ),
-    # the even mix: unreplication fires constantly and the policies separate
-    "fio-read50-firsttouch-vs-balancing-vs-interleaved-vs-repl": fio_comparison(
-        50
+    # the even mix: the policy shares, keeping copies costs the writes
+    "fio-read50-balancing-vs-interleaved-vs-repl-vs-unrepl-vs-policy": (
+        fio_comparison(50)
     ),
-    # mostly reads, a little unreplication traffic
-    "fio-read95-firsttouch-vs-balancing-vs-interleaved-vs-repl": fio_comparison(
-        95
+    # around the kill switch: Gold keeps the copies, Silver shares
+    "fio-read70-balancing-vs-interleaved-vs-repl-vs-unrepl-vs-policy": (
+        fio_comparison(70)
     ),
-    "llama-tg128-baseline-vs-distribute-vs-interleaved-vs-repl": llama_comparison(
+    # a fifth of the file written, the rest only read
+    "fio-written20-balancing-vs-interleaved-vs-repl-vs-unrepl-vs-policy": (
+        fio_comparison(80, "readwrite_written20")
+    ),
+    "llama-tg128-baseline-vs-distribute-vs-balancing-vs-interleaved-vs-repl": llama_comparison(
         "tg128"
     ),
-    "llama-pp512-baseline-vs-distribute-vs-interleaved-vs-repl": llama_comparison(
+    "llama-pp512-baseline-vs-distribute-vs-balancing-vs-interleaved-vs-repl": llama_comparison(
         "pp512"
     ),
 }

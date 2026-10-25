@@ -14,19 +14,19 @@ DATASETS = [
 ]
 
 VALUE_TAG = "patched-repl"  # the bar the QPS numbers sit on
+# Linux Vanilla: first touch, without numa balancing; the bars are over it
+BASELINE_TAG = "default"
 TAGS_ORDER = [
     # "imbalanced-memory",
-    "default",
+    "numa-balancing",
     "interleaved-memory",
-    # "numa-balancing",
     "patched-repl",
     # "patched-repl-unrepl",
 ]
 TAG_LABELS = {
     # "imbalanced-memory": "Imbalanced",
-    "default": "First Touch",
+    "numa-balancing": "NUMA Balancing",
     "interleaved-memory": "Interleave",
-    # "numa-balancing": "NumaBalancing",
     "patched-repl": "SPARe",
     # "patched-repl-unrepl": "ReplicationDynamic",
 }
@@ -34,8 +34,8 @@ linux = sns.color_palette(config.LINUX_COLOR, n_colors=5)
 spare = sns.color_palette(config.SPARE_COLOR, n_colors=9)
 palettes = {
     # "imbalanced-memory": linux[0],
-    "default": linux[0],  # the pale orange llama gives First Touch
-    "interleaved-memory": linux[2],
+    "numa-balancing": sns.color_palette(config.LINUX_COLOR, n_colors=9)[2],  # as in fio and llama
+    "interleaved-memory": sns.color_palette(config.LINUX_COLOR, n_colors=9)[5],
     "patched-repl": spare[7],
 }
 
@@ -51,6 +51,7 @@ VALUE_SIZE = 4.5  # QPS printed over each bar, stood up
 BAR_WIDTH = 0.095
 BAR_GAP = 0.0
 X_SPACING = 0.48
+BOTTOM_GAP = 3  # points between the bars' foot and the x axis
 
 # the runner that gets a grey band behind it, like the phase bands in the
 # pressure plot, so it reads as its own block
@@ -88,7 +89,7 @@ def _load_tagged_csv(path: str, dataset: str, arch: str) -> pd.DataFrame | None:
         print(f"Warning: CSV {path} not found for {dataset}")
         return None
     df = pd.read_csv(path)
-    df = df[df["tag"].isin(TAGS_ORDER + ["numa-balancing"])]
+    df = df[df["tag"].isin(TAGS_ORDER + [BASELINE_TAG])]
     df["dataset"] = ds_name(dataset)
     df["arch"] = arch
     return df
@@ -132,11 +133,11 @@ def get_data(datasets) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
-    """Normalize QPS relative to the 'numa-balancing' baseline.
-    Groups without a numa-balancing row are silently dropped."""
+    """Normalize QPS relative to the Linux Vanilla (first touch) baseline.
+    Groups without a baseline row are silently dropped."""
 
     def _normalize(group):
-        rows = group.loc[group["tag"] == "numa-balancing", "mean_qps"]
+        rows = group.loc[group["tag"] == BASELINE_TAG, "mean_qps"]
         if rows.empty:
             return pd.DataFrame()
         baseline = rows.values[0]
@@ -220,6 +221,8 @@ def _format_runner_ax(
     sns.despine(ax=ax)
     ax.tick_params(axis="y", labelsize=5, length=2)
     ax.tick_params(axis="x", labelsize=6, length=2, pad=XTICK_PAD)
+    # the bars stand clear of the x axis
+    ax.spines["bottom"].set_position(("outward", BOTTOM_GAP))
     ax.set_xticks(list(x))
     ax.set_xticklabels(
         [s.replace(" ", "-") for s in DATASET_NAMES],
@@ -391,7 +394,7 @@ def plot_main(df: pd.DataFrame):
         fig_legend.legend(
             handles,
             labels,
-            fontsize=9,
+            prop=dict(family=config.LEGEND_FONT, size=9),
             ncol=len(handles),
             edgecolor="white",
             framealpha=1.0,
@@ -405,7 +408,7 @@ def plot_main(df: pd.DataFrame):
 def plot_main_abs(df: pd.DataFrame, df_norm: pd.DataFrame):
     """Plot absolute throughput with percentage improvement over Linux Vanilla.
     df holds absolute QPS for all arches; df_norm holds normalized values only
-    for arches that have a numa-balancing baseline (used for % annotations)."""
+    for arches that have a first touch baseline (used for % annotations)."""
     _setup_style()
     x = np.arange(N_DATASETS) * X_SPACING
     n_bars = len(TAGS_ORDER)

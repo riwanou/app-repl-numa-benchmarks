@@ -18,25 +18,24 @@ CSVS = ["llama", "llama-repl"]
 
 # csv tags exactly as bench_llama writes them. Every arm runs --numa
 # distribute and is preloaded; the labels drop both, the text explains them.
-BASELINE = "distribute-balancing-warmup"  # the 0 line
+BASELINE = "distribute-warmup"  # the 0 line: first touch, no numa balancing
 VALUE_TAG = "repl-distribute-warmup"  # the bar carrying absolute tokens/s
 TAGS = [
-    "distribute-balancing-warmup",
     "distribute-warmup",
+    "distribute-balancing-warmup",
     "interleaved-distribute-warmup",
     "repl-distribute-warmup",
 ]
 TAG_LABELS = {
-    "distribute-balancing-warmup": "Linux Vanilla",
-    "distribute-warmup": "First Touch",
+    "distribute-warmup": "Linux Vanilla",
+    "distribute-balancing-warmup": "NUMA Balancing",
     "interleaved-distribute-warmup": "Interleave",
     "repl-distribute-warmup": "SPARe",
 }
 RAMP_STEPS = 17
 TAG_SHADES = {
-    "distribute-warmup": (config.LINUX_COLOR, 2),
-    "interleaved-distribute-warmup": (config.LINUX_COLOR, 8),
-    "distribute-balancing-warmup": (config.LINUX_COLOR, 11),
+    "distribute-balancing-warmup": (config.LINUX_COLOR, 4),
+    "interleaved-distribute-warmup": (config.LINUX_COLOR, 10),
     "repl-distribute-warmup": (config.SPARE_COLOR, 13),
 }
 
@@ -85,6 +84,8 @@ def load() -> pd.DataFrame:
 
 
 def palette(tag: str):
+    if tag == BASELINE:
+        return config.VANILLA_COLOR
     ramp, shade = TAG_SHADES[tag]
     return sns.color_palette(ramp, n_colors=RAMP_STEPS)[shade]
 
@@ -352,7 +353,7 @@ def plot_legend(df_all: pd.DataFrame):
         [TAG_LABELS[t] for t in tags],
         loc="upper center",
         ncol=len(tags),
-        fontsize=6,
+        prop=dict(family=config.LEGEND_FONT, size=6),
         frameon=False,
         handlelength=1.2,
         handleheight=0.7,

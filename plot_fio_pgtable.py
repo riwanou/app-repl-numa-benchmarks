@@ -3,8 +3,8 @@
 bench_fio.run_bench_fio_pgt_* writes one jsonl per kernel, holding a baseline
 run set and a `repl` one, plus a `repl-pt` one for SPARe. The three baselines
 are the same vanilla Linux, so they pool into one bar. Every arm but SPARe's
-`repl` leaves the data to the kernel, first touch with NUMA balancing, so the
-delta over the baseline is the page table replication alone. Mitosis, Hydra
+`repl` keeps the data interleaved, NUMA balancing off, so the delta over its
+own kernel's baseline is the page table replication alone. Mitosis, Hydra
 and SPARe's `repl-pt` replicate the page tables only; `repl` the data too.
 
 This reads the jsonl files, writes the per run CSV the stats pipeline slices
@@ -47,8 +47,8 @@ class Bar(NamedTuple):
 # the five bars, top to bottom
 BARS = [
     Bar("linux", "Linux*", config.LINUX_COLOR, 5, None),
-    Bar("mitosis", "Mitosis", MITOSIS_COLOR, 3, None),
     Bar("hydra", "Hydra", HYDRA_COLOR, 5, None),
+    Bar("mitosis", "Mitosis", MITOSIS_COLOR, 3, None),
     Bar("spare-pt", "SPARe", config.SPARE_COLOR, 4, None),
     Bar("spare", "SPARe", config.SPARE_COLOR, 7, HATCH_DATA),
 ]
@@ -129,10 +129,11 @@ def get_data(arch: str) -> pd.DataFrame:
 
 def _aggregate(df: pd.DataFrame) -> pd.DataFrame:
     """Mean and std over the runs of each bar, indexed for lookup. The Linux
-    bar pools the baseline runs of the three kernels."""
+    bar pools the baseline runs of the three kernels; every other bar keeps
+    its own kernel's baseline mean in `base`."""
     df = df.copy()
     df["bar"] = [BAR_OF.get((k, t)) for k, t in zip(df.kernel, df.pgt_tag)]
-    return (
+    table = (
         df.dropna(subset=["bar"])
         .groupby("bar")
         .agg(
@@ -140,6 +141,10 @@ def _aggregate(df: pd.DataFrame) -> pd.DataFrame:
         )
         .fillna({"read_bw_std": 0})
     )
+    base = df[df.bar == "linux"].groupby("kernel")["read_bw_gb"].mean()
+    kernel_of = {b: k for (k, _), b in BAR_OF.items() if b != "linux"}
+    table["base"] = [base.get(kernel_of.get(b)) for b in table.index]
+    return table
 
 
 # --- Plot ---
@@ -205,9 +210,10 @@ def plot_pgtable(arch: str, table: pd.DataFrame):
             patch.set_edgecolor(HATCH_COLOR)
             patch.set_linewidth(0)
 
-    base = table.loc["linux", "read_bw_gb"] if "linux" in table.index else 0
+    # each system against its own kernel's baseline
     for i, bar in enumerate(bars):
-        if bar.key == "linux" or not base:
+        base = table.loc[bar.key, "base"]
+        if bar.key == "linux" or pd.isna(base):
             continue
         pct = 100 * (values[i] - base) / base
         ax.text(
@@ -250,7 +256,7 @@ def plot_pgtable(arch: str, table: pd.DataFrame):
     plt.rcParams["hatch.linewidth"] = 0.8
     ax.legend(
         handles=legend,
-        fontsize=4.5,
+        prop=dict(family=config.LEGEND_FONT, size=4.5),
         frameon=False,
         loc="upper right",
         handlelength=2.8,
@@ -258,13 +264,11 @@ def plot_pgtable(arch: str, table: pd.DataFrame):
         labelspacing=0.3,
     )
     fig.tight_layout(pad=0)
-    for ext in ("pdf", "svg"):
-        path = os.path.join(
-            config.PLOT_DIR_FIO,
-            f"{config.ARCH_SUBNAMES[arch]}_fio_pgtable.{ext}",
-        )
-        plt.savefig(path, bbox_inches="tight", pad_inches=0, dpi=300)
-        print(f"[OK] {path}")
+    path = os.path.join(
+        config.PLOT_DIR_FIO, f"{config.ARCH_SUBNAMES[arch]}_fio_pgtable.pdf"
+    )
+    plt.savefig(path, bbox_inches="tight", pad_inches=0, dpi=300)
+    print(f"[OK] {path}")
     plt.close(fig)
 
 

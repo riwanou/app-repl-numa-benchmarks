@@ -1,4 +1,4 @@
-"""Mean us per munmap, with the slowdown over vanilla.
+"""Mean us per munmap, with the slowdown over vanilla Linux 7.3 (numa-repl-base).
 
 uv run run.py plot-pgtable-sync
 """
@@ -22,7 +22,7 @@ LABELS = {
     "diverged": "SPARe PT diverged",
 }
 COLORS = {
-    "vanilla": sns.color_palette(config.LINUX_COLOR, n_colors=9)[4],
+    "vanilla": config.VANILLA_COLOR,
     "shared": sns.color_palette(config.SPARE_COLOR, n_colors=9)[3],
     "diverged": sns.color_palette(config.SPARE_COLOR, n_colors=9)[7],
 }
@@ -44,11 +44,11 @@ CHUNK_STATES = [
 
 
 def load(arch: str, subfolder: str | None = None) -> pd.DataFrame:
-    """One row per tag, over whatever csvs sit in that chunk size's folder."""
+    """One row per tag, over every run of that chunk size."""
     folder = os.path.join(config.RESULT_DIR, arch, "microbench", "pgtable_sync")
     if subfolder:
         folder = os.path.join(folder, subfolder)
-    paths = glob.glob(os.path.join(folder, "*.csv"))
+    paths = glob.glob(os.path.join(folder, "run*", "*.csv"))
     if not paths:
         return pd.DataFrame()
 
@@ -153,6 +153,7 @@ def plot(arch: str, sub: str, df: pd.DataFrame, ylabel: str = "µs"):
 
 # silver left, gold right, in one compact figure
 BOTH_ARCHS = [("silver", "Silver x2"), ("gold", "Gold x4")]
+MIN_PANEL_BARS = 5
 
 
 def plot_both(frames: dict[str, pd.DataFrame]):
@@ -166,13 +167,13 @@ def plot_both(frames: dict[str, pd.DataFrame]):
     sns.set_context("paper")
 
     layouts = [bars_for(df) for _, df in panels]
+    # a panel with few bars still gets room for its tick and factor labels
+    widths = [max(len(b), MIN_PANEL_BARS) for b in layouts]
     fig, axes = plt.subplots(
         1,
         len(panels),
-        figsize=(0.36 * sum(len(b) for b in layouts) + 0.7, 0.75),
-        gridspec_kw=dict(
-            width_ratios=[len(b) for b in layouts], wspace=0.15
-        ),
+        figsize=(0.36 * sum(widths) + 0.7, 0.75),
+        gridspec_kw=dict(width_ratios=widths, wspace=0.15),
     )
     for ax, (title, df), bars in zip(axes, panels, layouts):
         draw(ax, df, bars, ylabel="µs" if ax is axes[0] else "", tick_fs=5.5)
@@ -208,7 +209,11 @@ def make_legend():
     """Its own file, so a paper can place it once over several archs."""
     fig = plt.figure(figsize=(3.3, 0.2))
     fig.legend(
-        handles=legend_handles(), loc="center", ncol=3, fontsize=7, frameon=False
+        handles=legend_handles(),
+        loc="center",
+        ncol=3,
+        prop=dict(family=config.LEGEND_FONT, size=7),
+        frameon=False,
     )
 
     os.makedirs(config.PLOT_DIR_PGTABLE_SYNC, exist_ok=True)
@@ -286,7 +291,7 @@ def plot_chunks(arch: str, sub: str):
         [LABELS[s] for s, _, _ in CHUNK_STATES],
         bbox_to_anchor=(0.5, 1.12),
         loc="upper center",
-        fontsize=6.5,
+        prop=dict(family=config.LEGEND_FONT, size=6.5),
         ncol=3,
         edgecolor="none",
         columnspacing=1.0,
